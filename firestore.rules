@@ -1,0 +1,468 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function tokenEmail() {
+      return signedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(uid());
+    }
+
+    function rolesPath() {
+      return /databases/$(database)/documents/user_roles/$(uid());
+    }
+
+    function isActiveHuman() {
+      return signedIn()
+        && exists(userPath())
+        && get(userPath()).data.status == 'ACTIVE'
+        && get(userPath()).data.account_type == 'HUMAN';
+    }
+
+    function roleCodes() {
+      return exists(rolesPath()) ? get(rolesPath()).data.codes : [];
+    }
+
+    function hasRole(code) {
+      return isActiveHuman() && roleCodes().hasAny([code]);
+    }
+
+    function isAdmin() { return hasRole('ADMIN'); }
+
+    function isReceptionist() { return hasRole('RECEPTIONIST') || isAdmin(); }
+
+    function isRadiology() { return hasRole('RADIOLOGY_STAFF') || isAdmin(); }
+
+    function isDoctor() { return hasRole('TREATING_DOCTOR') || isAdmin(); }
+
+    function isStaff() {
+      return hasRole('ADMIN')
+        || hasRole('RECEPTIONIST')
+        || hasRole('RADIOLOGY_STAFF')
+        || hasRole('TREATING_DOCTOR')
+        || hasRole('RADIOLOGIST');
+    }
+
+    function bootstrapDoc() {
+      return get(/databases/$(database)/documents/system/bootstrap).data;
+    }
+
+    function isBootstrapAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/system/bootstrap)
+        && bootstrapDoc().consumed != true
+        && tokenEmail() != ''
+        && tokenEmail() == bootstrapDoc().firstAdminEmail.lower();
+    }
+
+    function patientExists(patientId) {
+      return patientId != null
+        && patientId != ''
+        && exists(/databases/$(database)/documents/patients/$(patientId));
+    }
+
+    function patientData(patientId) {
+      return get(/databases/$(database)/documents/patients/$(patientId)).data;
+    }
+
+    /// A patient only reaches their own file after Firebase Auth has issued a
+    /// verified session and the Firestore profile says ACTIVE/HUMAN.
+    function ownsPatient(patientId) {
+      return isActiveHuman() && patientExists(patientId)
+        && patientData(patientId).user_id == uid();
+    }
+
+    function assignedPatient(patientId) {
+      return isActiveHuman() && patientExists(patientId)
+        && patientData(patientId).get('active_doctor_ids', []).hasAny([uid()]);
+    }
+
+    function examData(examId) {
+      return get(/databases/$(database)/documents/mri_examinations/$(examId)).data;
+    }
+
+    /// A patient may only read the image files of their own examinations.
+    function ownsExam(examId) {
+      return hasRole('PATIENT')
+        && examId != null
+        && examId != ''
+        && exists(/databases/$(database)/documents/mri_examinations/$(examId))
+        && ownsPatient(examData(examId).patient_id);
+    }
+
+    function isPatientRoleDoc(userId) {
+      return exists(/databases/$(database)/documents/user_roles/$(userId))
+        && get(/databases/$(database)/documents/user_roles/$(userId))
+            .data.get('codes', []).hasAny(['PATIENT']);
+    }
+
+    function treatmentPlanData(planId) {
+      return get(/databases/$(database)/documents/treatment_plans/$(planId)).data;
+    }
+
+    /// A patient may read a treatment plan (and its items) only when it belongs
+    /// to one of their own examinations.
+    function ownsPlan(planId) {
+      return hasRole('PATIENT')
+        && planId != null
+        && planId != ''
+        && exists(/databases/$(database)/documents/treatment_plans/$(planId))
+        && ownsExam(treatmentPlanData(planId).examination_id);
+    }
+
+    /// Staff roles that may read every patient file. RADIOLOGIST remains an
+    /// inactive prototype and is intentionally not included here.
+    function canReadAllPatients() {
+      return isReceptionist() || isRadiology();
+    }
+
+    function canViewPatient(patientId) {
+      return canReadAllPatients()
+        || (isDoctor() && assignedPatient(patientId))
+        || ownsPatient(patientId);
+    }
+
+    /// Uses `resource.data` so a list query can satisfy the rule by filtering
+    /// on `patient_id`. Staff roles short-circuit before this check.
+    function canViewExamResource() {
+      return canReadAllPatients()
+        || (isDoctor() && assignedPatient(resource.data.patient_id))
+        || (hasRole('PATIENT') && ownsPatient(resource.data.patient_id));
+    }
+
+    function validSelfEmail() {
+      return tokenEmail() != '' && request.resource.data.email == tokenEmail();
+    }
+
+    match /roles/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /permissions/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /role_permissions/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /system_settings/{id} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /system/{doc} {
+      allow read: if signedIn();
+      allow create, delete: if false;
+      allow update: if doc == 'bootstrap'
+        && isBootstrapAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['consumed'])
+        && request.resource.data.consumed == true;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && (isStaff() || userId == uid());
+      allow create: if signedIn() && (
+        isAdmin()
+        || (
+          isBootstrapAdmin()
+          && userId == uid()
+          && request.resource.data.id == uid()
+          && validSelfEmail()
+          && request.resource.data.account_type == 'HUMAN'
+          && request.resource.data.status == 'ACTIVE'
+        )
+        || (
+          userId == uid()
+          && request.resource.data.id == uid()
+          && validSelfEmail()
+          && request.resource.data.account_type == 'HUMAN'
+          && request.resource.data.status == 'ACTIVE'
+        )
+      );
+      allow update: if isAdmin()
+        || (
+          userId == uid()
+          && isActiveHuman()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            ['full_name', 'phone', 'last_login_at', 'updated_at']
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /user_roles/{userId} {
+      allow read: if signedIn() && (isStaff() || userId == uid());
+      allow create: if isAdmin()
+        || (
+          isBootstrapAdmin()
+          && userId == uid()
+          && exists(userPath())
+          && request.resource.data.user_id == uid()
+          && request.resource.data.codes.size() == 1
+          && request.resource.data.codes[0] == 'ADMIN'
+        )
+        || (
+          userId == uid()
+          && exists(userPath())
+          && request.resource.data.user_id == uid()
+          && request.resource.data.codes.size() == 1
+          && request.resource.data.codes[0] == 'PATIENT'
+        );
+      // A patient account must never be promoted to a staff/admin role.
+      // Keeping PATIENT while editing other fields is allowed.
+      allow update: if isAdmin() && (
+        !isPatientRoleDoc(userId)
+        || request.resource.data.get('codes', []).hasAny(['PATIENT'])
+      );
+      allow delete: if isAdmin() && !isPatientRoleDoc(userId);
+    }
+
+    match /doctor_profiles/{userId} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /email_lookup/{email} {
+      allow read: if isReceptionist() || isAdmin();
+      allow create, update: if isAdmin()
+        || (isReceptionist() && request.resource.data.user_id != null)
+        || (
+          signedIn()
+          && email == tokenEmail()
+          && request.resource.data.user_id == uid()
+          && request.resource.data.email == email
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /number_sequences/{id} {
+      allow read: if isReceptionist() || isRadiology() || isDoctor();
+      allow create, update: if isReceptionist() || isRadiology() || isDoctor();
+      allow delete: if false;
+    }
+
+    match /patients/{patientId} {
+      allow get: if canViewPatient(patientId);
+      allow list: if canReadAllPatients()
+        || (isDoctor()
+          && resource.data.get('active_doctor_ids', []).hasAny([uid()]))
+        || (hasRole('PATIENT') && resource.data.user_id == uid());
+      allow create: if isReceptionist()
+        && request.resource.data.registered_by == uid();
+      allow update: if isReceptionist() && request.resource.data.updated_at != null;
+      allow delete: if false;
+    }
+
+    match /medical_records/{id} {
+      allow read: if isStaff()
+        || (resource.data.patient_id != null && ownsPatient(resource.data.patient_id));
+      allow create, update: if isReceptionist() || isDoctor();
+      allow delete: if false;
+    }
+
+    match /medical_history_entries/{id} {
+      allow read: if isStaff();
+      allow create, update: if isReceptionist() || isDoctor();
+      allow delete: if false;
+    }
+
+    match /doctor_patient_assignments/{id} {
+      allow read: if isStaff();
+      allow create, update: if isReceptionist();
+      allow delete: if false;
+    }
+
+    match /mri_examinations/{examId} {
+      allow read: if canViewExamResource();
+      allow create: if (isReceptionist() || isRadiology())
+        && request.resource.data.registered_by == uid();
+      allow update: if isReceptionist()
+        || isRadiology()
+        || (isDoctor() && canViewExamResource());
+      allow delete: if false;
+    }
+
+    match /mri_files/{id} {
+      allow read: if isStaff() || ownsExam(resource.data.examination_id);
+      allow create: if isRadiology() && request.resource.data.uploaded_by == uid();
+      allow update: if isRadiology();
+      allow delete: if false;
+    }
+
+    match /examination_status_history/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && request.resource.data.changed_by == uid();
+      allow update, delete: if false;
+    }
+
+    match /ai_models/{id} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /ai_model_versions/{id} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /ai_analysis_requests/{id} {
+      allow read: if isStaff();
+      // Flutter may only enqueue. Results and later status transitions belong
+      // to a trusted AI worker using the Admin SDK (which bypasses rules).
+      allow create: if isRadiology()
+        && request.resource.data.requested_by == uid()
+        && request.resource.data.status == 'QUEUED';
+      allow update, delete: if false;
+    }
+
+    match /ai_request_files/{id} {
+      allow read: if isStaff();
+      allow create: if isRadiology();
+      allow update, delete: if false;
+    }
+
+    match /ai_results/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    match /ai_result_artifacts/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    match /ai_detected_regions/{id} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    match /doctor_reviews/{id} {
+      allow read: if isDoctor()
+        || isRadiology()
+        || ownsExam(resource.data.examination_id);
+      allow create, update: if isDoctor()
+        && request.resource.data.reviewer_id == uid();
+      allow delete: if false;
+    }
+
+    match /region_review_decisions/{id} {
+      allow read: if isDoctor();
+      allow create, update: if isDoctor();
+      allow delete: if false;
+    }
+
+    match /diagnoses/{id} {
+      allow read: if isDoctor()
+        || isReceptionist()
+        || ownsExam(resource.data.examination_id);
+      allow create, update: if isDoctor()
+        && request.resource.data.authored_by == uid();
+      allow delete: if false;
+    }
+
+    match /radiology_reports/{id} {
+      allow read: if isStaff();
+      allow create, update: if isRadiology()
+        || hasRole('RADIOLOGIST')
+        || isAdmin();
+      allow delete: if false;
+    }
+
+    match /clinical_notes/{id} {
+      allow read: if isDoctor();
+      allow create, update: if isDoctor();
+      allow delete: if false;
+    }
+
+    match /treatment_plans/{id} {
+      allow read: if isDoctor() || isReceptionist() || ownsPlan(id);
+      allow create, update: if isDoctor()
+        && request.resource.data.authored_by == uid();
+      allow delete: if false;
+    }
+
+    match /treatment_plan_items/{id} {
+      allow read: if isDoctor()
+        || isReceptionist()
+        || ownsPlan(resource.data.treatment_plan_id);
+      allow create, update: if isDoctor();
+      allow delete: if false;
+    }
+
+    match /final_reports/{id} {
+      allow read: if isDoctor()
+        || isReceptionist()
+        || (
+          hasRole('PATIENT')
+          && resource.data.status == 'APPROVED'
+          && resource.data.patient_id != null
+          && ownsPatient(resource.data.patient_id)
+        );
+      allow create: if isDoctor()
+        && request.resource.data.prepared_by == uid();
+      allow update: if isDoctor();
+      allow delete: if false;
+    }
+
+    match /report_files/{id} {
+      allow read: if isStaff();
+      allow write: if isDoctor() || isAdmin();
+    }
+
+    match /report_deliveries/{id} {
+      allow read: if isStaff()
+        || (
+          hasRole('PATIENT')
+          && resource.data.patient_id != null
+          && ownsPatient(resource.data.patient_id)
+        );
+      allow create: if isReceptionist() || isDoctor();
+      allow update: if isReceptionist()
+        || isDoctor()
+        || (
+          hasRole('PATIENT')
+          && resource.data.patient_id != null
+          && ownsPatient(resource.data.patient_id)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+            ['status', 'first_viewed_at', 'last_viewed_at', 'view_count', 'updated_at']
+          )
+          && request.resource.data.status == 'VIEWED'
+        );
+      allow delete: if false;
+    }
+
+    match /notifications/{id} {
+      allow read: if signedIn() && resource.data.recipient_user_id == uid();
+      allow create: if isStaff() && request.resource.data.recipient_user_id != null;
+      allow update: if signedIn()
+        && resource.data.recipient_user_id == uid()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['status', 'read_at']
+        )
+        && request.resource.data.status == 'READ';
+      allow delete: if false;
+    }
+
+    match /audit_logs/{id} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.actor_user_id == uid();
+      allow update, delete: if false;
+    }
+  }
+}

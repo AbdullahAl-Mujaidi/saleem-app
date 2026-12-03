@@ -1,0 +1,39 @@
+/// Firestore collection names aligned with SQL table names.
+abstract final class Fs {
+  static const roles = 'roles';
+  static const permissions = 'permissions';
+  static const rolePermissions = 'role_permissions';
+  static const users = 'users';
+  static const userRoles = 'user_roles';
+  static const doctorProfiles = 'doctor_profiles';
+  static const emailLookup = 'email_lookup';
+  static const numberSequences = 'number_sequences';
+  static const patients = 'patients';
+  static const medicalRecords = 'medical_records';
+  static const medicalHistory = 'medical_history_entries';
+  static const assignments = 'doctor_patient_assignments';
+  static const exams = 'mri_examinations';
+  static const mriFiles = 'mri_files';
+  static const examStatusHistory = 'examination_status_history';
+  static const aiModels = 'ai_models';
+  static const aiModelVersions = 'ai_model_versions';
+  static const aiRequests = 'ai_analysis_requests';
+  static const aiRequestFiles = 'ai_request_files';
+  static const aiResults = 'ai_results';
+  static const aiArtifacts = 'ai_result_artifacts';
+  static const aiRegions = 'ai_detected_regions';
+  static const doctorReviews = 'doctor_reviews';
+  static const regionDecisions = 'region_review_decisions';
+  static const diagnoses = 'diagnoses';
+  static const radiologyReports = 'radiology_reports';
+  static const clinicalNotes = 'clinical_notes';
+  static const treatmentPlans = 'treatment_plans';
+  static const treatmentItems = 'treatment_plan_items';
+  static const finalReports = 'final_reports';
+  static const reportFiles = 'report_files';
+  static const deliveries = 'report_deliveries';
+  static const notifications = 'notifications';
+  static const auditLogs = 'audit_logs';
+  static const systemSettings = 'system_settings';
+  static const system = 'system';
+}

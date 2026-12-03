@@ -1,0 +1,161 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "patients",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "patients",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "user_id", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "patients",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "active_doctor_ids", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "doctor_patient_assignments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "patient_id", "order": "ASCENDING" },
+        { "fieldPath": "is_active", "order": "ASCENDING" },
+        { "fieldPath": "assigned_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "doctor_patient_assignments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "doctor_id", "order": "ASCENDING" },
+        { "fieldPath": "is_active", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "doctor_patient_assignments",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "patient_id", "order": "ASCENDING" },
+        { "fieldPath": "is_active", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "mri_examinations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "patient_id", "order": "ASCENDING" },
+        { "fieldPath": "examined_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "mri_files",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "examination_id", "order": "ASCENDING" },
+        { "fieldPath": "is_deleted", "order": "ASCENDING" },
+        { "fieldPath": "upload_status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ai_analysis_requests",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "examination_id", "order": "ASCENDING" },
+        { "fieldPath": "queued_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ai_results",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "examination_id", "order": "ASCENDING" },
+        { "fieldPath": "is_current", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ai_results",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "request_id", "order": "ASCENDING" },
+        { "fieldPath": "is_current", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "doctor_reviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "examination_id", "order": "ASCENDING" },
+        { "fieldPath": "reviewer_id", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "diagnoses",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "examination_id", "order": "ASCENDING" },
+        { "fieldPath": "is_current", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "treatment_plans",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "examination_id", "order": "ASCENDING" },
+        { "fieldPath": "is_current", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "treatment_plan_items",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "treatment_plan_id", "order": "ASCENDING" },
+        { "fieldPath": "sort_order", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "final_reports",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "patient_id", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "report_deliveries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "patient_id", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "notifications",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "recipient_user_id", "order": "ASCENDING" },
+        { "fieldPath": "created_at", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ai_detected_regions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "result_id", "order": "ASCENDING" },
+        { "fieldPath": "region_number", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

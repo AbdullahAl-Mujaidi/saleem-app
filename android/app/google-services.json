@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "518879636158",
+    "project_id": "saleem-57f1e",
+    "storage_bucket": "saleem-57f1e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:518879636158:android:ca2aac3b0f9fe90fbc0cef",
+        "android_client_info": {
+          "package_name": "com.example.saleem_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "518879636158-s1bpjhsopsvchknf8q9tep50uaa3stau.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCStczDUgl00gpVBK8_vOqYm_8PbSRVqyc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "518879636158-s1bpjhsopsvchknf8q9tep50uaa3stau.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
