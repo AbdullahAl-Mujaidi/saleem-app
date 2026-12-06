@@ -1,9 +1,14 @@
 
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Required for the live Brain MRI API and existing Firebase/Cloudinary
+         traffic. Cleartext traffic stays disabled: the API must use HTTPS. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:label="saleem_app"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"

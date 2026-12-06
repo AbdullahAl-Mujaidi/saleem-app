@@ -7,7 +7,9 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../../app/di/injection.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../app/theme/app_text_styles.dart';
 import '../../../../app/theme/app_tokens.dart';
+import '../../../../core/constants/app_constants.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../core/errors/result.dart';
 import '../../../../core/firebase/firestore_backend.dart';
@@ -30,9 +32,10 @@ class MriUploadPage extends ConsumerStatefulWidget {
 }
 
 class _UploadPageData {
-  const _UploadPageData(this.exams, this.patientNames);
+  const _UploadPageData(this.exams, this.patientNames, this.patientsById);
   final List<Examination> exams;
   final Map<String, String> patientNames;
+  final Map<String, Patient> patientsById;
 }
 
 class _MriUploadPageState extends ConsumerState<MriUploadPage> {
@@ -42,7 +45,10 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
   String? error;
   bool uploading = false;
   bool uploaded = false;
+  bool predicting = false;
   String? uploadedImageUrl;
+  final ageController = TextEditingController();
+  String sex = 'UNKNOWN';
   late Future<_UploadPageData> _dataFuture;
 
   CloudinaryService get _cloudinary => ref.read(cloudinaryServiceProvider);
@@ -54,6 +60,12 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
     _dataFuture = _load();
   }
 
+  @override
+  void dispose() {
+    ageController.dispose();
+    super.dispose();
+  }
+
   Future<_UploadPageData> _load() async {
     final results = await Future.wait([
       ref.read(examinationRepositoryProvider).getAll(),
@@ -61,16 +73,71 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
     ]);
     final exams = results[0] as List<Examination>;
     final patients = results[1] as List<Patient>;
-    final names = <String, String>{
-      for (final p in patients) p.id: p.name,
-    };
-    return _UploadPageData(exams, names);
+    final names = <String, String>{for (final p in patients) p.id: p.name};
+    final patientsById = <String, Patient>{for (final p in patients) p.id: p};
+    final data = _UploadPageData(exams, names, patientsById);
+
+    final available = _activeExams(exams);
+    Examination? selected;
+    for (final exam in available) {
+      if (exam.id == examId) {
+        selected = exam;
+        break;
+      }
+    }
+    selected ??= available.isEmpty ? null : available.first;
+    if (selected != null) {
+      examId ??= selected.id;
+      if (ageController.text.trim().isEmpty) {
+        _applyPatientDefaults(selected, patientsById);
+      }
+    }
+    return data;
+  }
+
+  List<Examination> _activeExams(List<Examination> exams) => exams
+      .where(
+        (e) =>
+            e.status == ExamStatus.pendingUpload ||
+            e.status == ExamStatus.uploaded ||
+            e.status == ExamStatus.processing,
+      )
+      .toList();
+
+  void _applyPatientDefaults(
+    Examination exam,
+    Map<String, Patient> patientsById,
+  ) {
+    final patient = patientsById[exam.patientId];
+    if (patient == null) {
+      ageController.text = '';
+      sex = 'UNKNOWN';
+      return;
+    }
+    ageController.text = patient.age > 0 ? patient.age.toString() : '';
+    sex = _sexCode(patient.gender);
+  }
+
+  String _sexCode(String value) {
+    switch (value.trim().toUpperCase()) {
+      case 'F':
+      case 'FEMALE':
+      case 'أنثى':
+        return 'F';
+      case 'M':
+      case 'MALE':
+      case 'ذكر':
+        return 'M';
+      default:
+        return 'UNKNOWN';
+    }
   }
 
   Future<void> _refresh() async {
-    ref
-        .read(firestoreCacheProvider)
-        .invalidateTags(const [CacheTags.exams, CacheTags.patients]);
+    ref.read(firestoreCacheProvider).invalidateTags(const [
+      CacheTags.exams,
+      CacheTags.patients,
+    ]);
     final future = _load();
     setState(() => _dataFuture = future);
     await future;
@@ -162,17 +229,55 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
   }
 
   Future<void> _startAi() async {
-    if (examId == null) return;
-    final result = await ref
-        .read(aiAnalysisRepositoryProvider)
-        .startJob(examId!);
-    if (!mounted) return;
-    switch (result) {
-      case Success(:final value):
-        ref.read(selectionProvider.notifier).selectJob(value.id);
-        context.push('/app/ai-processing/${value.id}');
-      case Err(:final failure):
-        showToast(context, failure.message, color: AppColors.danger);
+    if (predicting) return;
+    if (examId == null) {
+      setState(() => error = 'اختر فحصاً أولاً.');
+      return;
+    }
+
+    final age = int.tryParse(ageController.text.trim());
+    if (age == null || age < 0 || age > 130) {
+      setState(() => error = 'أدخل عمراً صالحاً بين 0 و130 سنة.');
+      return;
+    }
+    if (!const <String>{'M', 'F', 'UNKNOWN'}.contains(sex)) {
+      setState(() => error = 'اختر جنس المريض أولاً.');
+      return;
+    }
+
+    setState(() {
+      predicting = true;
+      error = null;
+    });
+
+    try {
+      final result = await ref
+          .read(aiAnalysisRepositoryProvider)
+          .predictLive(
+            examId: examId!,
+            imageBytes: bytes,
+            imageName: picked?.name,
+            age: age,
+            sex: sex,
+          );
+      if (!mounted) return;
+      switch (result) {
+        case Success(:final value):
+          ref.read(selectionProvider.notifier).selectJob(value.id);
+          setState(() => predicting = false);
+          context.push('/app/ai-result/${value.id}');
+        case Err(:final failure):
+          setState(() {
+            predicting = false;
+            error = failure.message;
+          });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        predicting = false;
+        error = 'حدث خطأ غير متوقع أثناء التحليل. حاول مجددًا.';
+      });
     }
   }
 
@@ -202,10 +307,7 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
           return SaleemPage(
             title: 'رفع صورة الرنين',
             children: [
-              ErrorState(
-                message: 'تعذر تحميل الفحوصات.',
-                onRetry: _refresh,
-              ),
+              ErrorState(message: 'تعذر تحميل الفحوصات.', onRetry: _refresh),
             ],
           );
         }
@@ -254,8 +356,8 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
         }
         final storedImageUrl =
             picked == null && bytes == null && uploadedImageUrl == null
-                ? selectedExam?.mriFile?.imageUrl
-                : null;
+            ? selectedExam?.mriFile?.imageUrl
+            : null;
         final displayUrl = uploadedImageUrl ?? storedImageUrl;
         final storedFile = picked == null ? selectedExam?.mriFile : null;
         final hasUploadedImage =
@@ -267,8 +369,12 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
           children: [
             const AlertBanner(
               type: AlertType.info,
-              message:
-                  'الصيغ المدعومة حالياً في هذه البيئة: PNG / JPG (بحد أقصى 50 ميجابايت).',
+              message: 'الصيغ المدعومة حالياً في هذه البيئة: PNG / JPG (بحد أقصى 50 ميجابايت).',
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            const AlertBanner(
+              type: AlertType.ai,
+              message: AppConstants.researchAiDisclaimerAr,
             ),
             const SizedBox(height: AppSpacing.md),
             InfoCard(
@@ -285,19 +391,74 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
                       ),
                     ),
                 ],
-                onChanged: (v) => setState(() {
-                  examId = v;
-                  picked = null;
-                  bytes = null;
-                  uploaded = false;
-                  uploadedImageUrl = null;
-                  error = null;
-                }),
+                onChanged: predicting
+                    ? null
+                    : (v) {
+                        Examination? next;
+                        for (final exam in data.exams) {
+                          if (exam.id == v) {
+                            next = exam;
+                            break;
+                          }
+                        }
+                        setState(() {
+                          examId = v;
+                          picked = null;
+                          bytes = null;
+                          uploaded = false;
+                          uploadedImageUrl = null;
+                          error = null;
+                          if (next != null) {
+                            _applyPatientDefaults(next, data.patientsById);
+                          }
+                        });
+                      },
+              ),
+            ),
+            InfoCard(
+              title: 'بيانات التحليل',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SaleemTextField(
+                    label: 'العمر (بالسنوات) *',
+                    controller: ageController,
+                    hint: 'مثال: 45',
+                    keyboardType: TextInputType.number,
+                    prefixIcon: Icons.cake_outlined,
+                  ),
+                  Text('الجنس *', style: AppTextStyles.label),
+                  const SizedBox(height: AppSpacing.sm),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'M', label: Text('ذكر')),
+                      ButtonSegment(value: 'F', label: Text('أنثى')),
+                      ButtonSegment(value: 'UNKNOWN', label: Text('غير محدد')),
+                    ],
+                    selected: {sex},
+                    onSelectionChanged: predicting
+                        ? null
+                        : (selection) {
+                            if (selection.isNotEmpty) {
+                              setState(() => sex = selection.first);
+                            }
+                          },
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  const Text(
+                    'تُرسل هذه القيم مع صورة الرنين إلى خدمة التحليل مباشرة.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textMuted,
+                      height: 1.5,
+                    ),
+                  ),
+                ],
               ),
             ),
             const SectionTitle('معاينة الصورة'),
             InkWell(
-              onTap: uploading ? null : _pick,
+              onTap: uploading || predicting ? null : _pick,
               borderRadius: BorderRadius.circular(AppRadius.md),
               child: Container(
                 height: 220,
@@ -389,7 +550,9 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
             const SizedBox(height: AppSpacing.md),
             if (picked != null || storedFile != null)
               InfoCard(
-                title: picked != null ? 'معلومات الملف المختار' : 'الصورة المحفوظة',
+                title: picked != null
+                    ? 'معلومات الملف المختار'
+                    : 'الصورة المحفوظة',
                 child: Column(
                   children: [
                     ReportRow(
@@ -425,6 +588,21 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
                   ],
                 ),
               ),
+            if (predicting)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.base),
+                child: Column(
+                  children: [
+                    LinearProgressIndicator(color: AppColors.accent),
+                    SizedBox(height: AppSpacing.sm),
+                    Text(
+                      'جارٍ إرسال الصورة إلى خدمة التحليل… قد يستغرق ذلك حتى دقيقتين.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
             if (error != null) ...[
               AlertBanner(type: AlertType.error, message: error!),
               const SizedBox(height: AppSpacing.md),
@@ -435,7 +613,7 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
                   child: SecondaryButton(
                     label: picked == null ? 'اختيار صورة' : 'تغيير الصورة',
                     icon: Icons.photo_library_outlined,
-                    onPressed: uploading ? null : _pick,
+                    onPressed: uploading || predicting ? null : _pick,
                   ),
                 ),
                 if (picked != null) ...[
@@ -444,7 +622,7 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
                     child: GhostButton(
                       label: 'إزالة',
                       icon: Icons.close,
-                      onPressed: uploading
+                      onPressed: uploading || predicting
                           ? null
                           : () => setState(() {
                               picked = null;
@@ -463,14 +641,14 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
                 label: 'رفع وحفظ الصورة',
                 icon: Icons.cloud_upload_outlined,
                 loading: uploading,
-                onPressed: _upload,
+                onPressed: predicting ? null : _upload,
               )
             else if (hasUploadedImage)
               PrimaryButton(
                 label: 'بدء تحليل الذكاء الاصطناعي',
                 icon: Icons.auto_awesome,
-                loading: uploading,
-                onPressed: _startAi,
+                loading: predicting,
+                onPressed: predicting ? null : _startAi,
               )
             else
               const PrimaryButton(
@@ -478,10 +656,13 @@ class _MriUploadPageState extends ConsumerState<MriUploadPage> {
                 icon: Icons.cloud_upload_outlined,
                 onPressed: null,
               ),
-            if (error != null && !uploading && picked != null)
+            if (error != null && !uploading && !predicting && picked != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: GhostButton(label: 'إعادة المحاولة', onPressed: _upload),
+                child: GhostButton(
+                  label: 'إعادة محاولة الرفع',
+                  onPressed: _upload,
+                ),
               ),
           ],
         );

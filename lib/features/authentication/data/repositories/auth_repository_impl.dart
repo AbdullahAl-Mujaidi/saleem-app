@@ -126,12 +126,34 @@ class AuthRepositoryImpl implements AuthRepository {
       String uid;
       var needsVerification = true;
       try {
-        final created = await temporary.createUserWithEmailAndPassword(
-          email: address,
-          password: password,
-        );
-        uid = created.user!.uid;
-        await created.user!.sendEmailVerification();
+        UserCredential? created;
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            created = await temporary.createUserWithEmailAndPassword(
+              email: address,
+              password: password,
+            );
+            break;
+          } on FirebaseAuthException catch (e) {
+            debugBackend('signup_create', e);
+            if (e.code == 'network-request-failed' && attempt == 0) {
+              // The first request may have reached Firebase even though the
+              // response was lost. Retrying either completes creation or
+              // returns `email-already-in-use`, handled below.
+              await Future<void>.delayed(const Duration(seconds: 2));
+              continue;
+            }
+            rethrow;
+          }
+        }
+        uid = created!.user!.uid;
+        try {
+          await created.user!.sendEmailVerification();
+        } on FirebaseAuthException catch (e) {
+          // Account creation already succeeded; verification can be retried
+          // from the dialog/login flow.
+          debugBackend('signup_send_verification', e);
+        }
       } on FirebaseAuthException catch (e) {
         debugBackend('signup', e);
         if (!(reuseExistingWithSamePassword &&
@@ -141,13 +163,28 @@ class AuthRepositoryImpl implements AuthRepository {
         // Prove ownership of a previously created Auth account by signing in
         // with the same password in the isolated app. The active session is
         // never replaced.
-        final existing = await temporary.signInWithEmailAndPassword(
-          email: address,
-          password: password,
-        );
-        uid = existing.user!.uid;
-        await existing.user!.reload();
-        needsVerification = existing.user!.emailVerified != true;
+        try {
+          final existing = await temporary.signInWithEmailAndPassword(
+            email: address,
+            password: password,
+          );
+          uid = existing.user!.uid;
+          await existing.user!.reload();
+          needsVerification = existing.user!.emailVerified != true;
+        } on FirebaseAuthException catch (signInError) {
+          debugBackend('signup_existing_auth', signInError);
+          if (signInError.code == 'wrong-password' ||
+              signInError.code == 'invalid-credential' ||
+              signInError.code == 'invalid-login-credentials') {
+            return const Err(
+              AuthFailure(
+                'هذا البريد لديه حساب دخول بالفعل بكلمة مرور مختلفة. '
+                'استخدم بريدًا آخر، أو أعد تعيين كلمة المرور للحساب الحالي.',
+              ),
+            );
+          }
+          rethrow;
+        }
       }
 
       mainAuth = _auth;
@@ -184,9 +221,21 @@ class AuthRepositoryImpl implements AuthRepository {
       );
     } on FirebaseAuthException catch (e) {
       debugBackend('signup_auth', e);
+      final code = e.code.toLowerCase();
+      if (code.contains('network')) {
+        return const Err(AuthFailure(AuthMessages.authNetworkFailed));
+      }
       return Err(AuthFailure(safeFirebaseAuthMessage(e)));
     } on FirebaseException catch (e) {
       debugBackend('signup_firestore', e);
+      if (e.code == 'permission-denied') {
+        return const Err(
+          AuthFailure(
+            'تعذر إنشاء ملف حساب المريض بسبب صلاحيات Firestore. '
+            'تحقق من نشر قواعد Firestore ثم أعد المحاولة.',
+          ),
+        );
+      }
       return const Err(UnexpectedFailure(AuthMessages.unexpected));
     } on Object catch (e) {
       debugBackend('signup_unexpected', e);

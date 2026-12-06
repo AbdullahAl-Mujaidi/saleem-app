@@ -40,6 +40,7 @@ class _MriViewerPageState extends ConsumerState<MriViewerPage> {
   final TransformationController _transformCtrl = TransformationController();
   double zoom = 1;
   bool overlay = true;
+  bool _predicting = false;
   String? _loadedExamId;
   Future<_ViewerData>? _viewerFuture;
 
@@ -68,25 +69,41 @@ class _MriViewerPageState extends ConsumerState<MriViewerPage> {
       else
         Future<String?>.value(null),
     ]);
-    return _ViewerData(
-      exam,
-      results[0] as Patient?,
-      results[1] as String?,
-    );
+    return _ViewerData(exam, results[0] as Patient?, results[1] as String?);
   }
 
   Future<void> _refresh() async {
     final id = widget.examId ?? ref.read(selectionProvider).examId;
     if (id == null) return;
-    ref
-        .read(firestoreCacheProvider)
-        .invalidateTags(const [CacheTags.exams, CacheTags.patients]);
+    ref.read(firestoreCacheProvider).invalidateTags(const [
+      CacheTags.exams,
+      CacheTags.patients,
+    ]);
     final future = _loadViewerData(id);
     setState(() {
       _loadedExamId = id;
       _viewerFuture = future;
     });
     await future;
+  }
+
+  Future<void> _startAi(Examination exam) async {
+    if (_predicting) return;
+    setState(() => _predicting = true);
+    try {
+      final result = await ref
+          .read(aiAnalysisRepositoryProvider)
+          .predictLive(examId: exam.id);
+      if (!mounted) return;
+      if (result case Success(:final value)) {
+        ref.read(selectionProvider.notifier).selectJob(value.id);
+        context.push('/app/ai-result/${value.id}');
+      } else if (result case Err(:final failure)) {
+        showToast(context, failure.message, color: AppColors.danger);
+      }
+    } finally {
+      if (mounted) setState(() => _predicting = false);
+    }
   }
 
   @override
@@ -291,8 +308,7 @@ class _MriViewerPageState extends ConsumerState<MriViewerPage> {
                 padding: EdgeInsets.only(top: AppSpacing.sm),
                 child: AlertBanner(
                   type: AlertType.info,
-                  message:
-                      'لم تُرفع صورة لهذا الفحص بعد؛ يُعرض نموذج توضيحي لأدوات الفحص.',
+                  message: 'لم تُرفع صورة لهذا الفحص بعد؛ يُعرض نموذج توضيحي لأدوات الفحص.',
                 ),
               ),
             const SizedBox(height: AppSpacing.md),
@@ -335,7 +351,10 @@ class _MriViewerPageState extends ConsumerState<MriViewerPage> {
                       value: overlay,
                       title: const Text(
                         'إظهار مناطق الاهتمام',
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       subtitle: Text(
                         url != null
@@ -407,7 +426,7 @@ class _MriViewerPageState extends ConsumerState<MriViewerPage> {
             ),
             const AlertBanner(
               type: AlertType.ai,
-              message: AppConstants.demoAiDisclaimerAr,
+              message: AppConstants.researchAiDisclaimerAr,
             ),
             const SizedBox(height: AppSpacing.md),
             if (exam.aiJobId != null)
@@ -423,22 +442,8 @@ class _MriViewerPageState extends ConsumerState<MriViewerPage> {
               PrimaryButton(
                 label: 'بدء تحليل الذكاء الاصطناعي',
                 icon: Icons.auto_awesome,
-                onPressed: () async {
-                  final result = await ref
-                      .read(aiAnalysisRepositoryProvider)
-                      .startJob(exam.id);
-                  if (!context.mounted) return;
-                  if (result case Success(:final value)) {
-                    ref.read(selectionProvider.notifier).selectJob(value.id);
-                    context.push('/app/ai-processing/${value.id}');
-                  } else if (result case Err(:final failure)) {
-                    showToast(
-                      context,
-                      failure.message,
-                      color: AppColors.danger,
-                    );
-                  }
-                },
+                loading: _predicting,
+                onPressed: _predicting ? null : () => _startAi(exam),
               ),
           ],
         );

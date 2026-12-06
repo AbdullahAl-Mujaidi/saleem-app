@@ -30,6 +30,23 @@ flutter run
   `lib/core/storage/cloudinary_service.dart` and
   `lib/core/config/cloudinary_config.dart`, storing `secure_url` and metadata in
   Firestore `mri_files`. See `Documentation/CLOUDINARY_TESTING_INTEGRATION.md`.
+- **Brain MRI Prediction API:** live `POST /predict` request to a temporary
+  FastAPI tunnel from `lib/features/ai_analysis/data/services/mri_prediction_service.dart`.
+  The base URL is configured in `lib/core/config/api_config.dart` and can be
+  overridden with `--dart-define=SALEEM_API_BASE_URL=https://...`. Results are
+  shown for the current session only. See
+  `Documentation/BRAIN_MRI_API_INTEGRATION.md` for the contract, error handling,
+  live connectivity results, and the current backend HTTP 500 limitation.
+
+## Run with a custom prediction backend
+
+The default Brain MRI API URL is a temporary tunnel. To use a new tunnel:
+
+```bash
+flutter run --dart-define=SALEEM_API_BASE_URL=https://new-tunnel.loca.lt
+```
+
+HTTPS is required. Android cleartext traffic is disabled.
 
 ## Security & Rules
 

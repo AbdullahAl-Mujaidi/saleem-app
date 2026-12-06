@@ -1,3 +1,5 @@
+import 'mri_prediction.dart';
+
 enum AiJobStatus { pending, processing, completed, failed }
 
 enum ReviewDecision { accepted, acceptedWithNotes, rejected }
@@ -34,6 +36,7 @@ class AiResult {
     this.reviewComment,
     this.reviewedBy,
     this.reviewedAt,
+    this.livePrediction,
   }) : findings = findings ?? [];
 
   final String id;
@@ -51,5 +54,16 @@ class AiResult {
   String? reviewedBy;
   String? reviewedAt;
 
-  bool get isLowConfidence => confidence != null && confidence! < 70;
+  /// Present only for a prediction received directly from the live FastAPI
+  /// service during this app session. Such a result is not persisted in
+  /// Firestore and must not enter the Firestore doctor-review workflow.
+  MriPrediction? livePrediction;
+
+  bool get isLivePrediction => livePrediction != null;
+
+  bool get isLowConfidence {
+    if (livePrediction?.isRejected ?? false) return true;
+    final limit = livePrediction?.threshold ?? 70;
+    return confidence != null && confidence! < limit;
+  }
 }

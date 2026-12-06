@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -17,6 +19,7 @@ import '../../../authentication/presentation/providers/auth_controller.dart';
 import '../../../examinations/domain/entities/examination.dart';
 import '../../../patients/domain/entities/patient.dart';
 import '../../domain/entities/ai_result.dart';
+import '../../domain/entities/mri_prediction.dart';
 
 class AiResultPage extends ConsumerWidget {
   const AiResultPage({super.key, this.jobId});
@@ -29,8 +32,9 @@ class AiResultPage extends ConsumerWidget {
   ) async {
     final job = await ref.read(aiAnalysisRepositoryProvider).getById(id);
     if (job == null) return (job: null, exam: null, patient: null);
-    final exam =
-        await ref.read(examinationRepositoryProvider).getById(job.examId);
+    final exam = await ref
+        .read(examinationRepositoryProvider)
+        .getById(job.examId);
     final patient = exam == null
         ? null
         : await ref.read(patientRepositoryProvider).getById(exam.patientId);
@@ -54,7 +58,9 @@ class AiResultPage extends ConsumerWidget {
       );
     }
 
-    return FutureBuilder<({AiResult? job, Examination? exam, Patient? patient})>(
+    return FutureBuilder<
+      ({AiResult? job, Examination? exam, Patient? patient})
+    >(
       future: _load(ref, id),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting &&
@@ -106,6 +112,7 @@ class AiResultPage extends ConsumerWidget {
         }
 
         final confidence = job.confidence ?? 0;
+        final hasConfidence = job.confidence != null;
         final low = job.isLowConfidence;
         final patientName = data.patient?.name;
         final examType = data.exam?.type;
@@ -113,9 +120,11 @@ class AiResultPage extends ConsumerWidget {
         return SaleemPage(
           title: 'نتيجة تحليل الذكاء الاصطناعي',
           children: [
-            const AlertBanner(
+            AlertBanner(
               type: AlertType.ai,
-              message: AppConstants.demoAiDisclaimerAr,
+              message: job.isLivePrediction
+                  ? AppConstants.researchAiDisclaimerAr
+                  : AppConstants.demoAiDisclaimerAr,
             ),
             const SizedBox(height: AppSpacing.md),
             Container(
@@ -129,7 +138,22 @@ class AiResultPage extends ConsumerWidget {
               ),
               child: Row(
                 children: [
-                  ConfidenceRing(percent: confidence, low: low),
+                  if (hasConfidence)
+                    ConfidenceRing(percent: confidence, low: low)
+                  else
+                    Container(
+                      width: 72,
+                      height: 72,
+                      decoration: const BoxDecoration(
+                        color: AppColors.grayBadge,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.analytics_outlined,
+                        color: AppColors.textMuted,
+                        size: 30,
+                      ),
+                    ),
                   const SizedBox(width: AppSpacing.base),
                   Expanded(
                     child: Column(
@@ -162,7 +186,13 @@ class AiResultPage extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(height: AppSpacing.sm),
-                        if (low)
+                        if (!hasConfidence)
+                          const StatusBadge(
+                            label: 'الثقة غير متوفرة — تتطلب مراجعة الطبيب',
+                            color: AppColors.info,
+                            background: AppColors.infoBg,
+                          )
+                        else if (low)
                           const StatusLowConfidence()
                         else
                           const StatusHighConfidence(),
@@ -179,16 +209,10 @@ class AiResultPage extends ConsumerWidget {
                 style: const TextStyle(height: 1.7, fontSize: 13.5),
               ),
             ),
-            SectionTitle('المناطق المكتشفة (${job.findings.length})'),
-            if (job.findings.isEmpty)
-              const InfoCard(
-                child: Text(
-                  'لم تُسجّل مناطق محددة في هذا التحليل.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.textSecondary),
-                ),
-              )
-            else
+            if (job.livePrediction != null)
+              _LivePredictionCard(prediction: job.livePrediction!),
+            if (job.findings.isNotEmpty) ...[
+              SectionTitle('المناطق المكتشفة (${job.findings.length})'),
               ...job.findings.map(
                 (f) => InfoCard(
                   title: f.label,
@@ -202,13 +226,23 @@ class AiResultPage extends ConsumerWidget {
                   ),
                 ),
               ),
-            InfoCard(
-              title: 'القيود والتحذيرات',
-              child: Text(
-                job.limitations ?? 'نتائج مساعدة تستلزم مراجعة الطبيب المختص.',
-                style: const TextStyle(height: 1.6, fontSize: 13),
+            ] else if (!job.isLivePrediction)
+              const InfoCard(
+                child: Text(
+                  'لم تُسجّل مناطق محددة في هذا التحليل.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
               ),
-            ),
+            if (!job.isLivePrediction)
+              InfoCard(
+                title: 'القيود والتحذيرات',
+                child: Text(
+                  job.limitations ??
+                      'نتائج مساعدة تستلزم مراجعة الطبيب المختص.',
+                  style: const TextStyle(height: 1.6, fontSize: 13),
+                ),
+              ),
             InfoCard(
               title: 'بيانات المعالجة',
               child: Column(
@@ -224,7 +258,9 @@ class AiResultPage extends ConsumerWidget {
                 ],
               ),
             ),
-            if (role != null && RolePermissions.canReviewAi(role)) ...[
+            if (!job.isLivePrediction &&
+                role != null &&
+                RolePermissions.canReviewAi(role)) ...[
               PrimaryButton(
                 label: job.reviewDecision == null
                     ? 'مراجعة النتيجة واتخاذ قرار'
@@ -245,6 +281,134 @@ class AiResultPage extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// Displays only values that were actually present in the live API response.
+///
+/// The successful schema of the deployed backend was not observable during
+/// integration, so every recognized value is shown conditionally and the raw
+/// JSON is always included for transparency.
+class _LivePredictionCard extends StatelessWidget {
+  const _LivePredictionCard({required this.prediction});
+
+  final MriPrediction prediction;
+
+  @override
+  Widget build(BuildContext context) {
+    final probabilities = prediction.probabilities.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final extras = prediction.extraFields.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final raw = const JsonEncoder.withIndent('  ').convert(prediction.raw);
+    final decision = switch (prediction.accepted) {
+      null => 'لم تُعلن الخدمة قرارًا صريحًا',
+      true => 'مقبولة وفق حد الثقة',
+      false => 'غير مؤكدة أو مرفوضة',
+    };
+
+    return InfoCard(
+      title: 'نتيجة النموذج المباشر',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (prediction.predictedClass != null)
+            ReportRow(label: 'التصنيف', value: prediction.predictedClass!),
+          ReportRow(
+            label: 'الثقة',
+            value: prediction.confidence == null
+                ? 'غير متوفرة في الاستجابة'
+                : '${prediction.confidence!.toStringAsFixed(1)}٪',
+          ),
+          if (prediction.threshold != null)
+            ReportRow(
+              label: 'حد الثقة',
+              value: '${prediction.threshold!.toStringAsFixed(1)}٪',
+            ),
+          ReportRow(label: 'قرار الخدمة', value: decision),
+          if (prediction.message != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              prediction.message!,
+              style: const TextStyle(height: 1.6, fontSize: 13),
+            ),
+          ],
+          if (probabilities.isNotEmpty) ...[
+            const Divider(
+              height: AppSpacing.base * 2,
+              color: AppColors.borderLight,
+            ),
+            const Text(
+              'احتمالات الفئات',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primaryDark,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            ...probabilities.map(
+              (entry) => ReportRow(
+                label: entry.key,
+                value: '${entry.value.toStringAsFixed(1)}٪',
+              ),
+            ),
+          ],
+          if (extras.isNotEmpty) ...[
+            const Divider(
+              height: AppSpacing.base * 2,
+              color: AppColors.borderLight,
+            ),
+            const Text(
+              'حقول إضافية من الاستجابة',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primaryDark,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            ...extras.map(
+              (entry) => ReportRow(label: entry.key, value: entry.value),
+            ),
+          ],
+          const Divider(
+            height: AppSpacing.base * 2,
+            color: AppColors.borderLight,
+          ),
+          const Text(
+            'الاستجابة الخام (JSON)',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: AppColors.primaryDark,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 320),
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                raw,
+                textDirection: TextDirection.ltr,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  height: 1.5,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

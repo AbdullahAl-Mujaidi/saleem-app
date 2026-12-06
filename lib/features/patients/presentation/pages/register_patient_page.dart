@@ -7,6 +7,7 @@ import '../../../../app/theme/app_colors.dart';
 import '../../../../app/theme/app_text_styles.dart';
 import '../../../../app/theme/app_tokens.dart';
 import '../../../../core/errors/result.dart';
+import '../../../../core/firebase/firestore_backend.dart';
 import '../../../../core/widgets/app_dialogs.dart';
 import '../../../../core/widgets/info_card.dart';
 import '../../../../core/widgets/saleem_buttons.dart';
@@ -136,8 +137,19 @@ class _RegisterPatientPageState extends ConsumerState<RegisterPatientPage> {
       );
       return;
     }
-    if (patientEmail.isNotEmpty && !patientEmail.contains('@')) {
+    if (patientEmail.isNotEmpty &&
+        (!patientEmail.contains('@') || !patientEmail.contains('.'))) {
       setState(() => error = 'يرجى إدخال بريد إلكتروني صالح.');
+      return;
+    }
+    // The portal password is the email address itself, and Firebase requires
+    // at least 6 characters. Reject short addresses before creating the patient
+    // so the two records are never left half-created.
+    if (patientEmail.isNotEmpty && patientEmail.length < 6) {
+      setState(
+        () => error =
+            'البريد الإلكتروني يُستخدم كلمة مرور أيضًا، يجب ألا يقل طوله عن 6 أحرف.',
+      );
       return;
     }
     final born = DateTime.tryParse(dob.text);
@@ -242,7 +254,12 @@ class _RegisterPatientPageState extends ConsumerState<RegisterPatientPage> {
         case Err(:final failure):
           setState(() => error = failure.message);
       }
-    } catch (_) {
+    } catch (e, stack) {
+      debugBackend(
+        'patient_register_save',
+        e,
+        context: stack.toString(),
+      );
       if (!mounted) return;
       setState(() => error = 'حدث خطأ أثناء الحفظ. حاول مرة أخرى.');
     } finally {

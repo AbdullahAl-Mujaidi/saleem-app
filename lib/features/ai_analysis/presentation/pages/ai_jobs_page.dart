@@ -37,6 +37,7 @@ class _AiJobsData {
 class _AiJobsPageState extends ConsumerState<AiJobsPage> {
   String _query = '';
   String _status = 'all';
+  bool _predicting = false;
 
   Future<_AiJobsData> _load() async {
     final results = await Future.wait([
@@ -52,14 +53,21 @@ class _AiJobsPageState extends ConsumerState<AiJobsPage> {
   }
 
   Future<void> _startExamAnalysis(String examId) async {
-    final result =
-        await ref.read(aiAnalysisRepositoryProvider).startJob(examId);
-    if (!mounted) return;
-    if (result case Success(:final value)) {
-      ref.read(selectionProvider.notifier).selectJob(value.id);
-      context.push('/app/ai-processing/${value.id}');
-    } else if (result case Err(:final failure)) {
-      showToast(context, failure.message, color: AppColors.danger);
+    if (_predicting) return;
+    setState(() => _predicting = true);
+    try {
+      final result = await ref
+          .read(aiAnalysisRepositoryProvider)
+          .predictLive(examId: examId);
+      if (!mounted) return;
+      if (result case Success(:final value)) {
+        ref.read(selectionProvider.notifier).selectJob(value.id);
+        context.push('/app/ai-result/${value.id}');
+      } else if (result case Err(:final failure)) {
+        showToast(context, failure.message, color: AppColors.danger);
+      }
+    } finally {
+      if (mounted) setState(() => _predicting = false);
     }
   }
 
@@ -97,18 +105,19 @@ class _AiJobsPageState extends ConsumerState<AiJobsPage> {
         final available = data.exams
             .where(
               (e) =>
-                  e.mriFile != null &&
-                  !data.jobs.any((j) => j.examId == e.id),
+                  e.mriFile != null && !data.jobs.any((j) => j.examId == e.id),
             )
             .toList();
 
         final q = _query.trim().toLowerCase();
         final jobs = data.jobs.where((j) {
           final exam = examMap[j.examId];
-          final patientName =
-              exam == null ? '' : (data.patientNames[exam.patientId] ?? '');
+          final patientName = exam == null
+              ? ''
+              : (data.patientNames[exam.patientId] ?? '');
           final matchStatus = _status == 'all' || j.status.name == _status;
-          final matchQuery = q.isEmpty ||
+          final matchQuery =
+              q.isEmpty ||
               patientName.toLowerCase().contains(q) ||
               (exam?.type.toLowerCase().contains(q) ?? false) ||
               j.id.toLowerCase().contains(q);
@@ -128,8 +137,18 @@ class _AiJobsPageState extends ConsumerState<AiJobsPage> {
           children: [
             const AlertBanner(
               type: AlertType.ai,
-              message: AppConstants.demoAiDisclaimerAr,
+              message: AppConstants.researchAiDisclaimerAr,
             ),
+            if (_predicting) ...[
+              const SizedBox(height: AppSpacing.md),
+              const LinearProgressIndicator(color: AppColors.accent),
+              const SizedBox(height: AppSpacing.sm),
+              const Text(
+                'جارٍ إرسال صورة الفحص إلى خدمة التحليل… قد يستغرق ذلك حتى دقيقتين.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+            ],
             const SizedBox(height: AppSpacing.md),
             if (available.isNotEmpty)
               Padding(
@@ -137,45 +156,48 @@ class _AiJobsPageState extends ConsumerState<AiJobsPage> {
                 child: PrimaryButton(
                   label: 'بدء تحليل فحص جديد (${available.length})',
                   icon: Icons.auto_awesome,
-                  onPressed: () {
-                    if (available.length == 1) {
-                      _startExamAnalysis(available.first.id);
-                      return;
-                    }
-                    showSaleemSheet(
-                      context,
-                      title: 'اختر الفحص للتحليل',
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final ex in available)
-                            ListTile(
-                              leading: const CircleAvatar(
-                                backgroundColor: AppColors.primaryLight,
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  color: AppColors.primary,
-                                ),
-                              ),
-                              title: Text(
-                                data.patientNames[ex.patientId] ?? 'مريض',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${ex.type} · ${formatDateAr(ex.date)}',
-                              ),
-                              trailing: const Icon(Icons.chevron_left),
-                              onTap: () {
-                                Navigator.pop(context);
-                                _startExamAnalysis(ex.id);
-                              },
+                  loading: _predicting,
+                  onPressed: _predicting
+                      ? null
+                      : () {
+                          if (available.length == 1) {
+                            _startExamAnalysis(available.first.id);
+                            return;
+                          }
+                          showSaleemSheet(
+                            context,
+                            title: 'اختر الفحص للتحليل',
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final ex in available)
+                                  ListTile(
+                                    leading: const CircleAvatar(
+                                      backgroundColor: AppColors.primaryLight,
+                                      child: Icon(
+                                        Icons.image_outlined,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                    title: Text(
+                                      data.patientNames[ex.patientId] ?? 'مريض',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      '${ex.type} · ${formatDateAr(ex.date)}',
+                                    ),
+                                    trailing: const Icon(Icons.chevron_left),
+                                    onTap: () {
+                                      Navigator.pop(context);
+                                      _startExamAnalysis(ex.id);
+                                    },
+                                  ),
+                              ],
                             ),
-                        ],
-                      ),
-                    );
-                  },
+                          );
+                        },
                 ),
               ),
             SearchField(
@@ -246,21 +268,25 @@ class _AiJobsPageState extends ConsumerState<AiJobsPage> {
                         ),
                       ),
                       trailing: _jobBadge(job.status),
-                      onTap: () {
-                        ref.read(selectionProvider.notifier).selectJob(job.id);
-                        if (job.status == AiJobStatus.processing ||
-                            job.status == AiJobStatus.pending) {
-                          context.push('/app/ai-processing/${job.id}');
-                        } else if (job.status == AiJobStatus.completed) {
-                          context.push('/app/ai-result/${job.id}');
-                        } else {
-                          showToast(
-                            context,
-                            'فشلت معالجة هذه المهمة. يمكن إعادة تشغيل التحليل من الفحص.',
-                            color: AppColors.danger,
-                          );
-                        }
-                      },
+                      onTap: _predicting
+                          ? null
+                          : () {
+                              ref
+                                  .read(selectionProvider.notifier)
+                                  .selectJob(job.id);
+                              if (job.status == AiJobStatus.processing ||
+                                  job.status == AiJobStatus.pending) {
+                                context.push('/app/ai-processing/${job.id}');
+                              } else if (job.status == AiJobStatus.completed) {
+                                context.push('/app/ai-result/${job.id}');
+                              } else {
+                                showToast(
+                                  context,
+                                  'فشلت معالجة هذه المهمة. يمكن إعادة تشغيل التحليل من الفحص.',
+                                  color: AppColors.danger,
+                                );
+                              }
+                            },
                     ),
                   ),
                 );

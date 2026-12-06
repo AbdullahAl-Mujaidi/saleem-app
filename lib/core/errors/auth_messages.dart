@@ -9,6 +9,9 @@ abstract final class AuthMessages {
       'لم نتمكن من تسجيل الدخول، تحقق من بياناتك.';
   static const String noInternet =
       'لا يوجد اتصال بالإنترنت، تحقق من الشبكة وحاول مجددًا.';
+  static const String authNetworkFailed =
+      'تعذر الاتصال بخدمة الحسابات أثناء إنشاء الحساب. '
+      'تحقق من الإنترنت ومن خدمات Google Play على الجهاز، ثم أعد المحاولة.';
   static const String serverUnavailable =
       'تعذر الاتصال بالخادم حاليًا، حاول لاحقًا.';
   static const String notConfigured = 'إعدادات الاتصال بالخادم غير مكتملة.';

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -61,16 +62,14 @@ class _CountingPatientRepo implements PatientRepository {
   Future<Result<void>> assignDoctor({
     required String patientId,
     required String doctorId,
-  }) async =>
-      const Success(null);
+  }) async => const Success(null);
 
   @override
   Future<Result<String>> ensurePatientAccount({
     required String patientId,
     required String email,
     String? fullName,
-  }) async =>
-      const Success('uid-1');
+  }) async => const Success('uid-1');
 
   @override
   Future<String?> getAssignedDoctor(String patientId) async => null;
@@ -86,11 +85,11 @@ class _CountingPatientRepo implements PatientRepository {
     required String phone,
     String? email,
     required String registeredBy,
-  }) async =>
-      Success(_patient);
+  }) async => Success(_patient);
 
   @override
-  Future<Result<Patient>> updateBasic(Patient patient) async => Success(patient);
+  Future<Result<Patient>> updateBasic(Patient patient) async =>
+      Success(patient);
 }
 
 class _CountingExamRepo implements ExaminationRepository {
@@ -133,8 +132,7 @@ class _CountingExamRepo implements ExaminationRepository {
   Future<Result<Examination>> attachMri({
     required String examId,
     required MriFileInfo file,
-  }) async =>
-      Success(_exam);
+  }) async => Success(_exam);
 
   @override
   Future<Result<Examination>> register({
@@ -143,8 +141,7 @@ class _CountingExamRepo implements ExaminationRepository {
     required String date,
     required String technician,
     String? notes,
-  }) async =>
-      Success(_exam);
+  }) async => Success(_exam);
 
   @override
   Future<void> update(Examination exam) async {}
@@ -185,8 +182,7 @@ class _CountingAdminRepo implements AdminRepository {
     required String phone,
     required String email,
     required String password,
-  }) async =>
-      throw UnimplementedError();
+  }) async => throw UnimplementedError();
 
   @override
   Future<Result<void>> deleteUser(String userId) async => const Success(null);
@@ -202,8 +198,7 @@ class _CountingAdminRepo implements AdminRepository {
     required UserRole role,
     required String email,
     String? newPassword,
-  }) async =>
-      throw UnimplementedError();
+  }) async => throw UnimplementedError();
 }
 
 class _CountingNotificationRepo implements NotificationRepository {
@@ -262,12 +257,20 @@ class _CountingAiRepo implements AiAnalysisRepository {
     required ReviewDecision decision,
     required String comment,
     required String reviewedBy,
-  }) async =>
-      throw UnimplementedError();
+  }) async => throw UnimplementedError();
 
   @override
   Future<Result<AiResult>> startJob(String examId) async =>
       throw UnimplementedError();
+
+  @override
+  Future<Result<AiResult>> predictLive({
+    required String examId,
+    Uint8List? imageBytes,
+    String? imageName,
+    int? age,
+    String? sex,
+  }) async => throw UnimplementedError();
 }
 
 class _CountingReportRepo implements ReportRepository {
@@ -275,16 +278,17 @@ class _CountingReportRepo implements ReportRepository {
   Future<Result<MedicalReport>> approve({
     required String reportId,
     required String approvedBy,
-  }) async =>
-      throw UnimplementedError();
+  }) async => throw UnimplementedError();
 
   @override
   Future<Result<MedicalReport>> createDraft(MedicalReport report) async =>
       throw UnimplementedError();
 
   @override
-  Future<Result<void>> deliver(String reportId, {String channel = 'PORTAL'}) async =>
-      const Success(null);
+  Future<Result<void>> deliver(
+    String reportId, {
+    String channel = 'PORTAL',
+  }) async => const Success(null);
 
   @override
   Future<List<MedicalReport>> getAll() async => const [];
@@ -299,8 +303,7 @@ class _CountingReportRepo implements ReportRepository {
   @override
   Future<Result<List<Map<String, dynamic>>>> getDeliveries(
     String patientId,
-  ) async =>
-      const Success([]);
+  ) async => const Success([]);
 
   @override
   Future<void> markViewed(String deliveryId) async {}
@@ -310,8 +313,7 @@ class _CountingReportRepo implements ReportRepository {
     required String examId,
     required String assessment,
     required String diagnosis,
-  }) async =>
-      const Success('d1');
+  }) async => const Success('d1');
 
   @override
   Future<Result<String>> saveTreatmentPlan({
@@ -319,8 +321,7 @@ class _CountingReportRepo implements ReportRepository {
     required String summary,
     String? followUp,
     List<Map<String, dynamic>> items = const [],
-  }) async =>
-      const Success('p1');
+  }) async => const Success('p1');
 }
 
 class _StubAuthRepo implements AuthRepository {
@@ -350,8 +351,7 @@ class _StubAuthRepo implements AuthRepository {
     required String username,
     required String password,
     UserRole? preferredRole,
-  }) async =>
-      const Success(_admin);
+  }) async => const Success(_admin);
 
   @override
   Future<void> logout() async {}
@@ -368,15 +368,13 @@ class _StubAuthRepo implements AuthRepository {
   Future<Result<void>> resetPassword({
     required String code,
     required String newPassword,
-  }) async =>
-      const Success(null);
+  }) async => const Success(null);
 
   @override
   Future<Result<void>> changePassword({
     required String currentPassword,
     required String newPassword,
-  }) async =>
-      const Success(null);
+  }) async => const Success(null);
 
   @override
   Future<Result<SignUpResult>> signUp({
@@ -384,8 +382,7 @@ class _StubAuthRepo implements AuthRepository {
     required String password,
     String? fullName,
     bool reuseExistingWithSamePassword = false,
-  }) async =>
-      Success(SignUpResult(email: email, needsVerification: true));
+  }) async => Success(SignUpResult(email: email, needsVerification: true));
 
   @override
   Stream<AuthSnapshot> watchAuthState() async* {
@@ -587,8 +584,9 @@ void main() {
   });
 
   group('Screen rebuilds do not repeat Firebase reads', () {
-    testWidgets('PatientsPage search and filter reuse loaded data',
-        (tester) async {
+    testWidgets('PatientsPage search and filter reuse loaded data', (
+      tester,
+    ) async {
       final patientRepo = _CountingPatientRepo();
 
       await tester.pumpWidget(
@@ -636,8 +634,9 @@ void main() {
       expect(adminRepo.getUsersCalls, 1);
     });
 
-    testWidgets('MriViewerPage zoom and overlay toggles do not re-fetch',
-        (tester) async {
+    testWidgets('MriViewerPage zoom and overlay toggles do not re-fetch', (
+      tester,
+    ) async {
       final examRepo = _CountingExamRepo();
       final patientRepo = _CountingPatientRepo();
 
@@ -677,8 +676,9 @@ void main() {
       expect(patientRepo.getPatientsCalls, 0);
     });
 
-    testWidgets('AppShell navigation does not re-query unread notifications',
-        (tester) async {
+    testWidgets('AppShell navigation does not re-query unread notifications', (
+      tester,
+    ) async {
       final notifRepo = _CountingNotificationRepo();
       final patientRepo = _CountingPatientRepo();
       final examRepo = _CountingExamRepo();
